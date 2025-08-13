@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calculadora de Preços Gastronômicos</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js CDN for visual results -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Firebase CDN -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, setDoc, onSnapshot, query, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Variáveis globais de ambiente (fornecidas pelo sistema)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // Inicializa o Firebase
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        let userId = '';
+
+        // Monitora o estado de autenticação para inicializar o Firestore
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                userId = user.uid;
+                document.getElementById('user-id-display').textContent = userId;
+                console.log("Usuário autenticado:", userId);
+                setupPrivateHistoryListener();
+            } else {
+                console.log("Nenhum usuário autenticado. Tentando login anônimo...");
+                try {
+                    await signInAnonymously(auth);
+                } catch (error) {
+                    console.error("Erro ao fazer login anônimo:", error);
+                }
+            }
+        });
+
+        // Salva o produto no Firestore
+        document.getElementById('save-product-btn').addEventListener('click', async () => {
+            // Verifica se o usuário está autenticado antes de salvar
+            const currentUser = auth.currentUser;
+            if (!currentUser) {
+                console.error("Usuário não autenticado. Não é possível salvar.");
+                return;
+            }
+
+            const itemName = document.getElementById('item-name').value || 'Produto Sem Nome';
+            const itemGroup = document.getElementById('item-group').value; 
+            const suggestedPrice = parseFloat(document.getElementById('suggested-price').textContent.replace('R$ ', '').replace(',', '.')) || 0;
+            const ingredientCost = parseFloat(document.getElementById('result-ingredient-cost').textContent.replace('R$ ', '').replace(',', '.')) || 0;
+            const operationalCost = parseFloat(document.getElementById('result-operational-cost').textContent.replace('R$ ', '').replace(',', '.')) || 0;
+            const profitValue = parseFloat(document.getElementById('result-profit').textContent.replace('R$ ', '').replace(',', '.')) || 0;
+            
+            let ingredients = [];
+            if (detailedForm.classList.contains('hidden')) {
+                ingredients.push({
+                    name: 'Custo Total Ingredientes',
+                    unitCost: ingredientCost,
+                    quantity: 1,
+                    totalCost: ingredientCost
+                });
+            } else {
+                const rows = ingredientsTableBody.querySelectorAll('.ingredient-row');
+                rows.forEach(row => {
+                    ingredients.push({
+                        name: row.querySelector('input[type="text"]').value,
+                        unitCost: parseFloat(row.querySelector('.ingredient-unit-cost').value),
+                        quantity: parseFloat(row.querySelector('.ingredient-quantity').value),
+                        totalCost: parseFloat(row.querySelector('.ingredient-total-cost').textContent.replace(',', '.'))
+                    });
+                });
+            }
+
+            const productData = {
+                itemName: itemName,
+                itemGroup: itemGroup,
+                suggestedPrice: suggestedPrice,
+                ingredientCost: ingredientCost,
+                operationalCost: operationalCost,
+                profitValue: profitValue,
+                ingredients: JSON.stringify(ingredients),
+                timestamp: new Date(),
+                ownerId: currentUser.uid
+            };
+
+            const productsCollection = collection(db, `artifacts/${appId}/users/${currentUser.uid}/products`);
+            await addDoc(productsCollection, productData);
+            console.log(`Produto salvo com sucesso!`);
+        });
+
+        
+        // Listener para o histórico de produtos privados
+        function setupPrivateHistoryListener() {
+            if (!userId) return; // Garante que a função não roda antes da autenticação
+            const productsCollection = collection(db, `artifacts/${appId}/users/${userId}/products`);
+            const q = query(productsCollection);
+            onSnapshot(q, (snapshot) => {
+                const historyList = document.getElementById('private-history-list');
+                historyList.innerHTML = '';
+                if (snapshot.empty) {
+                    historyList.innerHTML = '<p class="text-gray-500 dark:text-gray-400 text-center">Nenhum produto salvo ainda.</p>';
+                    return;
+                }
+                snapshot.forEach((doc) => {
+                    const product = doc.data();
+                    const ingredients = JSON.parse(product.ingredients);
+                    
+                    const listItem = document.createElement('li');
+                    listItem.classList.add('bg-white', 'dark:bg-gray-700', 'p-4', 'rounded-xl', 'shadow-sm', 'border', 'border-gray-200', 'dark:border-gray-600', 'mb-4');
+                    
+                    let ingredientsHtml = ingredients.map(ing => `<li>- ${ing.name}: R$ ${ing.totalCost.toFixed(2).replace('.', ',')}</li>`).join('');
+
+                    listItem.innerHTML = `
+                        <div class="flex items-center justify-between">
+                            <h4 class="text-lg font-bold text-dark-blue dark:text-white">${product.itemName}</h4>
+                            <span class="bg-gray-200 text-gray-700 dark:bg-gray-600 dark:text-gray-200 text-xs font-semibold px-2 py-1 rounded-full">${product.itemGroup}</span>
+                        </div>
+                        <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">Preço Sugerido: <span class="font-semibold text-dark-green">R$ ${product.suggestedPrice.toFixed(2).replace('.', ',')}</span></p>
+                        <p class="text-sm text-gray-500 dark:text-gray-400">Custo Total: <span class="font-semibold">R$ ${product.ingredientCost.toFixed(2).replace('.', ',')}</span></p>
+                        <ul class="text-sm text-gray-500 dark:text-gray-400 mt-2 ml-4 list-disc list-inside">
+                            ${ingredientsHtml}
+                        </ul>
+                    `;
+                    historyList.appendChild(listItem);
+                });
+            });
+        }
+        
+        // Autentica com o token personalizado se disponível
+        async function authenticate() {
+            if (initialAuthToken) {
+                try {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                    console.log("Autenticação com token personalizado bem-sucedida.");
+                } catch (error) {
+                    console.error("Erro ao autenticar com token personalizado:", error);
+                }
+            } else {
+                await signInAnonymously(auth);
+            }
+        }
+        authenticate();
+
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Custom colors for Tailwind */
+        :root {
+            --color-dark-blue: #192A56;
+            --color-dark-green: #27AE60;
+            --color-earth-brown: #A88A6E;
+            --color-light-gray: #F5F6FA;
+        }
+        .bg-dark-blue { background-color: var(--color-dark-blue); }
+        .bg-dark-green { background-color: var(--color-dark-green); }
+        .bg-earth-brown { background-color: var(--color-earth-brown); }
+        .bg-light-gray { background-color: var(--color-light-gray); }
+        .text-dark-blue { color: var(--color-dark-blue); }
+        .text-dark-green { color: var(--color-dark-green); }
+        .text-earth-brown { color: var(--color-earth-brown); }
+        .border-dark-blue { border-color: var(--color-dark-blue); }
+        .border-dark-green { border-color: var(--color-dark-green); }
+    </style>
+</head>
+<body class="bg-gray-100 dark:bg-gray-900 flex items-center justify-center min-h-screen p-4">
+
+    <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-xl w-full max-w-4xl p-8 space-y-8">
+        <!-- Título e Descrição -->
+        <div class="text-center">
+            <img src="https://googleusercontent.com/file_content/1" alt="Logo da Power Gestão" class="mx-auto h-16 mb-4">
+            <h1 class="text-4xl font-bold text-dark-blue dark:text-white">Calculadora de Preços</h1>
+            <p class="mt-2 text-lg text-gray-600 dark:text-gray-400">Calcule o preço ideal para seus pratos e bebidas.</p>
+            <p class="text-xs text-gray-400 mt-2">ID do Usuário: <span id="user-id-display">N/A</span></p>
+        </div>
+
+        <!-- Seções da Calculadora -->
+        <div class="flex flex-col md:flex-row space-y-6 md:space-y-0 md:space-x-6">
+            <!-- Coluna de Inputs -->
+            <div class="flex-1 bg-light-gray dark:bg-gray-700 p-6 rounded-xl shadow-inner">
+                <div class="flex space-x-2 mb-4">
+                    <button id="btn-simple" class="flex-1 py-2 px-4 rounded-full font-medium transition-colors bg-dark-blue text-white">Calculadora Simples</button>
+                    <button id="btn-detailed" class="flex-1 py-2 px-4 rounded-full font-medium transition-colors text-dark-blue dark:text-white border border-dark-blue dark:border-gray-600">Análise Detalhada</button>
+                </div>
+
+                <!-- Formulário Simples -->
+                <div id="simple-form" class="space-y-4">
+                    <div>
+                        <label for="item-name" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Nome do Item</label>
+                        <input type="text" id="item-name" placeholder="Ex: Risoto de Funghi" class="mt-1 block w-full p-3 border-gray-300 rounded-md shadow-sm focus:border-dark-blue focus:ring focus:ring-dark-blue focus:ring-opacity-50">
+                    </div>
+                    <div>
+                        <label for="item-group" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Grupo</label>
+                        <select id="item-group" class="mt-1 block w-full p-3 border-gray-300 rounded-md shadow-sm focus:border-dark-blue focus:ring focus:ring-dark-blue focus:ring-opacity-50">
+                            <option value="Pratos">Pratos</option>
+                            <option value="Bebidas">Bebidas</option>
+                            <option value="Combos">Combos</option>
+                            <option value="Outros">Outros</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="ingredient-cost" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Custo Total dos Ingredientes (R$)</label>
+                        <input type="number" id="ingredient-cost" value="10" min="0" step="0.01" class="mt-1 block w-full p-3 border-gray-300 rounded-md shadow-sm focus:border-dark-blue focus:ring focus:ring-dark-blue focus:ring-opacity-50">
+                    </div>
+                    <div>
+                        <label for="profit-margin" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Margem de Lucro Desejada (%)</label>
+                        <input type="number" id="profit-margin" value="30" min="0" max="100" step="1" class="mt-1 block w-full p-3 border-gray-300 rounded-md shadow-sm focus:border-dark-blue focus:ring focus:ring-dark-blue focus:ring-opacity-50">
+                    </div>
+                    <div>
+                        <label for="operational-cost-percent" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Porcentagem de Custos Operacionais (%)</label>
+                        <input type="number" id="operational-cost-percent" value="25" min="0" max="100" step="1" class="mt-1 block w-full p-3 border-gray-300 rounded-md shadow-sm focus:border-dark-blue focus:ring focus:ring-dark-blue focus:ring-opacity50">
+                    </div>
+                </div>
+
+                <!-- Formulário Detalhado (oculto por padrão) -->
+                <div id="detailed-form" class="hidden space-y-4">
+                    <h3 class="text-xl font-semibold text-dark-blue dark:text-white">Sistema Dinâmico de Ingredientes</h3>
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-600">
+                            <thead class="bg-gray-200 dark:bg-gray-700">
+                                <tr>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Ingrediente</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Custo Unitário (R$)</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Quantidade</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">Custo Total (R$)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ingredients-table-body" class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-600">
+                                <!-- Linhas de ingredientes serão adicionadas aqui -->
+                                <tr class="ingredient-row">
+                                    <td class="p-2"><input type="text" placeholder="Nome" class="w-full border-gray-300 rounded-md"></td>
+                                    <td class="p-2"><input type="number" value="5" min="0" step="0.01" class="w-full border-gray-300 rounded-md ingredient-unit-cost"></td>
+                                    <td class="p-2"><input type="number" value="1" min="0" step="0.01" class="w-full border-gray-300 rounded-md ingredient-quantity"></td>
+                                    <td class="p-2"><span class="ingredient-total-cost">5.00</span></td>
+                                </tr>
+                            </tbody>
+                            <tfoot>
+                                <tr>
+                                    <td colspan="3" class="px-6 py-3 text-right text-base font-bold text-gray-700 dark:text-gray-300">Custo Total dos Ingredientes:</td>
+                                    <td class="px-6 py-3 text-left text-base font-bold text-dark-green"><span id="total-ingredients-cost-detailed">R$ 5,00</span></td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                    <button id="add-ingredient" class="w-full mt-4 py-2 px-4 rounded-md font-medium transition-colors bg-dark-green text-white hover:bg-opacity-90">Adicionar Ingrediente</button>
+                    <!-- Campos de margem e custo operacional replicados para a análise detalhada -->
+                    <div class="space-y-4 mt-6">
+                        <div>
+                            <label for="detailed-profit-margin" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Margem de Lucro Desejada (%)</label>
+                            <input type="number" id="detailed-profit-margin" value="30" min="0" max="100" step="1" class="mt-1 block w-full p-3 border-gray-300 rounded-md shadow-sm focus:border-dark-blue focus:ring focus:ring-dark-blue focus:ring-opacity-50">
+                        </div>
+                        <div>
+                            <label for="detailed-operational-cost-percent" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Porcentagem de Custos Operacionais (%)</label>
+                            <input type="number" id="detailed-operational-cost-percent" value="25" min="0" max="100" step="1" class="mt-1 block w-full p-3 border-gray-300 rounded-md shadow-sm focus:border-dark-blue focus:ring focus:ring-dark-blue focus:ring-opacity-50">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex space-x-4 mt-6">
+                    <button id="save-product-btn" class="flex-1 w-full py-3 px-4 rounded-md font-semibold text-white bg-dark-blue transition-colors hover:bg-opacity-90">Salvar Produto</button>
+                </div>
+            </div>
+
+            <!-- Coluna de Resultados -->
+            <div class="flex-1 bg-dark-blue text-white p-6 rounded-xl shadow-xl flex flex-col justify-between">
+                <div>
+                    <h2 class="text-2xl font-bold">Preço Sugerido</h2>
+                    <p class="mt-4 text-5xl font-extrabold text-dark-green" id="suggested-price">R$ 0,00</p>
+                    <p class="text-sm mt-2">Um preço competitivo e justo para o seu negócio.</p>
+                </div>
+
+                <div class="mt-8">
+                    <h3 class="text-xl font-semibold">Análise de Rentabilidade</h3>
+                    <div class="mt-4">
+                        <canvas id="profitability-chart"></canvas>
+                    </div>
+                    <div class="mt-6 space-y-2 text-sm">
+                        <div class="flex justify-between items-center">
+                            <span>Custo dos Ingredientes:</span>
+                            <span id="result-ingredient-cost" class="font-bold text-light-gray">R$ 0,00</span>
+                        </div>
+                        <div class="flex justify-between items-center">
+                            <span>Custos Operacionais:</span>
+                            <span id="result-operational-cost" class="font-bold text-light-gray">R$ 0,00</span>
+                        </div>
+                        <div class="flex justify-between items-center">
+                            <span>Margem de Lucro:</span>
+                            <span id="result-profit" class="font-bold text-light-gray">R$ 0,00</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mt-8">
+            <div class="flex flex-col md:flex-row space-y-6 md:space-y-0 md:space-x-6">
+                <!-- Histórico Privado -->
+                <div class="flex-1">
+                    <h2 class="text-2xl font-bold text-dark-blue dark:text-white">Seu Histórico Privado</h2>
+                    <div class="bg-light-gray dark:bg-gray-700 p-6 rounded-xl shadow-inner mt-4 overflow-y-auto max-h-[500px]">
+                        <ul id="private-history-list" class="space-y-4">
+                            <p class="text-gray-500 dark:text-gray-400 text-center">Nenhum produto salvo ainda.</p>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Lógica da Calculadora
+        const simpleForm = document.getElementById('simple-form');
+        const detailedForm = document.getElementById('detailed-form');
+        const btnSimple = document.getElementById('btn-simple');
+        const btnDetailed = document.getElementById('btn-detailed');
+
+        const ingredientCostInput = document.getElementById('ingredient-cost');
+        const profitMarginInput = document.getElementById('profit-margin');
+        const operationalCostPercentInput = document.getElementById('operational-cost-percent');
+        const itemGroupSelect = document.getElementById('item-group');
+        
+        const detailedProfitMarginInput = document.getElementById('detailed-profit-margin');
+        const detailedOperationalCostPercentInput = document.getElementById('detailed-operational-cost-percent');
+
+        const suggestedPriceElement = document.getElementById('suggested-price');
+        const resultIngredientCost = document.getElementById('result-ingredient-cost');
+        const resultOperationalCost = document.getElementById('result-operational-cost');
+        const resultProfit = document.getElementById('result-profit');
+        
+        const ingredientsTableBody = document.getElementById('ingredients-table-body');
+        const totalIngredientsCostDetailed = document.getElementById('total-ingredients-cost-detailed');
+        const addIngredientButton = document.getElementById('add-ingredient');
+
+        let chart;
+
+        // Função para alternar entre as visualizações
+        function toggleForm(type) {
+            if (type === 'simple') {
+                simpleForm.classList.remove('hidden');
+                detailedForm.classList.add('hidden');
+                btnSimple.classList.add('bg-dark-blue', 'text-white');
+                btnDetailed.classList.remove('bg-dark-blue', 'text-white', 'border-dark-blue');
+                btnDetailed.classList.add('text-dark-blue', 'dark:text-white', 'border', 'border-dark-blue', 'dark:border-gray-600');
+            } else {
+                simpleForm.classList.add('hidden');
+                detailedForm.classList.remove('hidden');
+                btnDetailed.classList.add('bg-dark-blue', 'text-white');
+                btnSimple.classList.remove('bg-dark-blue', 'text-white');
+                btnSimple.classList.add('text-dark-blue', 'dark:text-white', 'border', 'border-dark-blue', 'dark:border-gray-600');
+            }
+            calculatePrice();
+        }
+
+        btnSimple.addEventListener('click', () => toggleForm('simple'));
+        btnDetailed.addEventListener('click', () => toggleForm('detailed'));
+
+        // Função principal de cálculo
+        function calculatePrice() {
+            let totalCost;
+            let profitMargin;
+            let operationalCostPercent;
+
+            if (!simpleForm.classList.contains('hidden')) {
+                totalCost = parseFloat(ingredientCostInput.value) || 0;
+                profitMargin = parseFloat(profitMarginInput.value) || 0;
+                operationalCostPercent = parseFloat(operationalCostPercentInput.value) || 0;
+            } else {
+                totalCost = calculateDetailedCost();
+                profitMargin = parseFloat(detailedProfitMarginInput.value) || 0;
+                operationalCostPercent = parseFloat(detailedOperationalCostPercentInput.value) || 0;
+            }
+
+            const totalCostPercentage = operationalCostPercent + profitMargin;
+
+            if (totalCostPercentage >= 100) {
+                suggestedPriceElement.textContent = 'Valores Inválidos';
+                resultIngredientCost.textContent = 'R$ 0,00';
+                resultOperationalCost.textContent = 'R$ 0,00';
+                resultProfit.textContent = 'R$ 0,00';
+                updateChart(0, 0, 0);
+                return;
+            }
+
+            const markupFactor = 1 / (1 - (operationalCostPercent / 100) - (profitMargin / 100));
+            const suggestedPrice = totalCost * markupFactor;
+
+            const operationalCostValue = suggestedPrice * (operationalCostPercent / 100);
+            const profitValue = suggestedPrice * (profitMargin / 100);
+
+            suggestedPriceElement.textContent = `R$ ${suggestedPrice.toFixed(2).replace('.', ',')}`;
+            resultIngredientCost.textContent = `R$ ${totalCost.toFixed(2).replace('.', ',')}`;
+            resultOperationalCost.textContent = `R$ ${operationalCostValue.toFixed(2).replace('.', ',')}`;
+            resultProfit.textContent = `R$ ${profitValue.toFixed(2).replace('.', ',')}`;
+            
+            updateChart(totalCost, operationalCostValue, profitValue);
+        }
+
+        // Função para calcular o custo detalhado dos ingredientes
+        function calculateDetailedCost() {
+            let total = 0;
+            const rows = ingredientsTableBody.querySelectorAll('.ingredient-row');
+            rows.forEach(row => {
+                const unitCost = parseFloat(row.querySelector('.ingredient-unit-cost').value) || 0;
+                const quantity = parseFloat(row.querySelector('.ingredient-quantity').value) || 0;
+                const totalCost = unitCost * quantity;
+                row.querySelector('.ingredient-total-cost').textContent = totalCost.toFixed(2).replace('.', ',');
+                total += totalCost;
+            });
+            totalIngredientsCostDetailed.textContent = `R$ ${total.toFixed(2).replace('.', ',')}`;
+            return total;
+        }
+
+        // Adiciona uma nova linha na tabela de ingredientes
+        addIngredientButton.addEventListener('click', () => {
+            const newRow = document.createElement('tr');
+            newRow.classList.add('ingredient-row');
+            newRow.innerHTML = `
+                <td class="p-2"><input type="text" placeholder="Nome" class="w-full border-gray-300 rounded-md"></td>
+                <td class="p-2"><input type="number" value="0" min="0" step="0.01" class="w-full border-gray-300 rounded-md ingredient-unit-cost"></td>
+                <td class="p-2"><input type="number" value="0" min="0" step="0.01" class="w-full border-gray-300 rounded-md ingredient-quantity"></td>
+                <td class="p-2"><span class="ingredient-total-cost">0.00</span></td>
+            `;
+            ingredientsTableBody.appendChild(newRow);
+            // Re-bind events to new inputs
+            newRow.querySelectorAll('input').forEach(input => input.addEventListener('input', calculatePrice));
+            calculatePrice();
+        });
+
+        // Configuração do gráfico
+        const ctx = document.getElementById('profitability-chart').getContext('2d');
+        const data = {
+            labels: ['Custo Ingredientes', 'Custos Operacionais', 'Margem de Lucro'],
+            datasets: [{
+                data: [0, 0, 0],
+                backgroundColor: [
+                    'var(--color-earth-brown)',
+                    'var(--color-dark-blue)',
+                    'var(--color-dark-green)'
+                ],
+                hoverOffset: 4
+            }]
+        };
+
+        const config = {
+            type: 'pie',
+            data: data,
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: {
+                        position: 'top',
+                        labels: {
+                            color: 'white' // Texto das legendas em branco
+                        }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: function(context) {
+                                let label = context.label || '';
+                                if (label) {
+                                    label += ': ';
+                                }
+                                if (context.parsed !== null) {
+                                    label += new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(context.parsed);
+                                }
+                                return label;
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        chart = new Chart(ctx, config);
+
+        // Função para atualizar o gráfico
+        function updateChart(cost, operational, profit) {
+            chart.data.datasets[0].data = [cost, operational, profit];
+            chart.update();
+        }
+
+        // Event Listeners para atualizar os cálculos em tempo real
+        [ingredientCostInput, profitMarginInput, operationalCostPercentInput, itemGroupSelect].forEach(input => {
+            input.addEventListener('input', calculatePrice);
+        });
+
+        [detailedProfitMarginInput, detailedOperationalCostPercentInput].forEach(input => {
+            input.addEventListener('input', calculatePrice);
+        });
+        
+        // Event listener para os inputs da tabela de ingredientes
+        ingredientsTableBody.addEventListener('input', (event) => {
+            if (event.target.closest('.ingredient-row')) {
+                calculatePrice();
+            }
+        });
+
+        // Inicializa a calculadora com valores padrão
+        window.onload = function() {
+            calculatePrice();
+        };
+
+    </script>
+</body>
+</html>
